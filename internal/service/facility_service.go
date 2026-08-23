@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
-	"strings"
+	"math"
 
 	"github.com/11DingKing/shenzhen-light-mitigation-20260823/internal/domain"
 	"github.com/11DingKing/shenzhen-light-mitigation-20260823/internal/repository"
@@ -39,7 +39,7 @@ func (s *Service) CreateFacility(ctx context.Context, principal Principal, input
 	if err != nil {
 		return domain.Facility{}, err
 	}
-	if input.Latitude < -90 || input.Latitude > 90 || input.Longitude < -180 || input.Longitude > 180 {
+	if math.IsNaN(input.Latitude) || math.IsInf(input.Latitude, 0) || math.IsNaN(input.Longitude) || math.IsInf(input.Longitude, 0) || input.Latitude < -90 || input.Latitude > 90 || input.Longitude < -180 || input.Longitude > 180 {
 		return domain.Facility{}, domain.FieldError{Field: "coordinates", Message: "are outside geographic bounds"}
 	}
 	facility.Latitude = input.Latitude
@@ -146,8 +146,4 @@ func (s *Service) ListFixtures(ctx context.Context, principal Principal, facilit
 	result := make([]domain.Fixture, len(items))
 	copy(result, items)
 	return result, nil
-}
-
-func normalizedOrientation(value string) string {
-	return strings.ToLower(strings.TrimSpace(value))
 }

@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"math"
+	"strings"
+	"time"
+)
 
 type VerificationStatus string
 
@@ -32,8 +36,12 @@ func (v *VerificationRound) Complete(threshold, observed float64, residentAgreed
 	if v.Status != VerificationOpen {
 		return TransitionError{Entity: "verification_round", From: string(v.Status), To: "completed"}
 	}
-	if observed < 0 || observed > 200000 {
+	if math.IsNaN(observed) || math.IsInf(observed, 0) || observed < 0 || observed > 200000 {
 		return FieldError{Field: "observed_max_lux", Message: "is outside the supported range"}
+	}
+	notes = strings.TrimSpace(notes)
+	if len(notes) > 4000 {
+		return FieldError{Field: "notes", Message: "must not exceed 4000 characters"}
 	}
 	v.ObservedMaxLux = observed
 	v.ResidentAgreed = residentAgreed

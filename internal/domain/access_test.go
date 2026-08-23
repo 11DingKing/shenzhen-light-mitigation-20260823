@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -183,6 +184,30 @@ func TestNewFacilityValidationAndDefaults(t *testing.T) {
 	}
 }
 
+func TestFacilitySetCutoffUsesOptimisticVersion(t *testing.T) {
+	facility, err := NewFacility("facility_001", "Cuihu Sports Park", "operator_001", "Luohu District", "Asia/Shanghai", 1350, fixedTime())
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedAt := fixedTime().Add(time.Hour)
+	if err := facility.SetCutoff(1320, 1, updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if facility.CutoffMinute != 1320 || facility.Version != 2 || !facility.UpdatedAt.Equal(updatedAt.UTC()) {
+		t.Fatalf("facility = %#v", facility)
+	}
+	before := facility
+	if err := facility.SetCutoff(1290, 1, updatedAt.Add(time.Hour)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale SetCutoff() error = %v", err)
+	}
+	if facility != before {
+		t.Fatalf("stale update mutated facility: before=%#v after=%#v", before, facility)
+	}
+	if err := facility.SetCutoff(1440, facility.Version, updatedAt); !errors.Is(err, ErrValidation) {
+		t.Fatalf("invalid SetCutoff() error = %v", err)
+	}
+}
+
 func TestNewResidentialZoneValidation(t *testing.T) {
 	zone, err := NewResidentialZone("zone_001", " Lakeview Phase One ", " Residential address ", "liaison_001", 850, 8, fixedTime())
 	if err != nil {
@@ -204,6 +229,7 @@ func TestNewResidentialZoneValidation(t *testing.T) {
 		{name: "zero windows", zone: "zone", address: "address", windows: 0, lux: 8, field: "window_count"},
 		{name: "zero threshold", zone: "zone", address: "address", windows: 1, lux: 0, field: "sensitivity_lux"},
 		{name: "high threshold", zone: "zone", address: "address", windows: 1, lux: 1001, field: "sensitivity_lux"},
+		{name: "nan threshold", zone: "zone", address: "address", windows: 1, lux: math.NaN(), field: "sensitivity_lux"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

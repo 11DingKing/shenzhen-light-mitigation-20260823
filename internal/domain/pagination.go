@@ -56,6 +56,14 @@ func (f CaseFilter) Clone() CaseFilter {
 		value := *f.OwnerID
 		copyFilter.OwnerID = &value
 	}
+	if f.CreatedFrom != nil {
+		value := *f.CreatedFrom
+		copyFilter.CreatedFrom = &value
+	}
+	if f.CreatedTo != nil {
+		value := *f.CreatedTo
+		copyFilter.CreatedTo = &value
+	}
 	return copyFilter
 }
 

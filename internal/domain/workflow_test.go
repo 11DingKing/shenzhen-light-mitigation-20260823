@@ -99,6 +99,7 @@ func TestNewReadingValidation(t *testing.T) {
 		{name: "excess lux", position: "balcony", lux: 200001, sequence: 1},
 		{name: "nan lux", position: "balcony", lux: math.NaN(), sequence: 1},
 		{name: "infinite lux", position: "balcony", lux: math.Inf(1), sequence: 1},
+		{name: "blank position", position: "   ", lux: 12, sequence: 1},
 		{name: "zero sequence", position: "balcony", lux: 12, sequence: 0},
 	}
 	for _, test := range tests {
@@ -192,6 +193,7 @@ func TestNewMitigationPlanValidation(t *testing.T) {
 		{name: "cutoff after day", description: "long enough mitigation description", cutoff: 1440, maxLux: 8, field: "cutoff_minute"},
 		{name: "zero threshold", description: "long enough mitigation description", cutoff: 1350, maxLux: 0, field: "expected_max_lux"},
 		{name: "large threshold", description: "long enough mitigation description", cutoff: 1350, maxLux: 1001, field: "expected_max_lux"},
+		{name: "nan threshold", description: "long enough mitigation description", cutoff: 1350, maxLux: math.NaN(), field: "expected_max_lux"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -233,7 +235,7 @@ func TestVerificationCompletionRules(t *testing.T) {
 
 func TestVerificationRejectsInvalidOrRepeatedCompletion(t *testing.T) {
 	round := NewVerification("verification_001", "case_001", "plan_001", "inspector_001", fixedTime())
-	for _, observed := range []float64{-1, 200001} {
+	for _, observed := range []float64{-1, 200001, math.NaN(), math.Inf(1)} {
 		before := round
 		err := round.Complete(8, observed, true, "invalid", fixedTime())
 		if !errors.Is(err, ErrValidation) {

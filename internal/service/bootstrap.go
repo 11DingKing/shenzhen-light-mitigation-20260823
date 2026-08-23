@@ -38,7 +38,14 @@ func (s *Service) EnsureBootstrapAdmin(ctx context.Context, email, password stri
 	}
 	if err := s.uow.Store().CreateUser(ctx, user); err != nil {
 		if errors.Is(err, domain.ErrConflict) {
-			return s.uow.Store().UserByEmail(ctx, email)
+			existing, loadErr := s.uow.Store().UserByEmail(ctx, email)
+			if loadErr != nil {
+				return domain.User{}, loadErr
+			}
+			if existing.Role != domain.RoleAdmin {
+				return domain.User{}, fmt.Errorf("bootstrap email belongs to non-admin: %w", domain.ErrConflict)
+			}
+			return existing, nil
 		}
 		return domain.User{}, err
 	}

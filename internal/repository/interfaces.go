@@ -20,6 +20,7 @@ type UserRepository interface {
 type FacilityRepository interface {
 	CreateFacility(context.Context, domain.Facility) error
 	FacilityByID(context.Context, domain.ID) (domain.Facility, error)
+	UpdateFacility(context.Context, domain.Facility, int64) error
 	CreateZone(context.Context, domain.ResidentialZone) error
 	ZoneByID(context.Context, domain.ID) (domain.ResidentialZone, error)
 	CreateFixture(context.Context, domain.Fixture) error

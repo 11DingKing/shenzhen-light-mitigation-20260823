@@ -58,13 +58,6 @@ func (s *Service) AddReading(ctx context.Context, principal Principal, input Add
 	if err := requireAction(principal, "measurement:create"); err != nil {
 		return domain.MeasurementReading{}, err
 	}
-	measurement, err := s.uow.Store().MeasurementByID(ctx, input.MeasurementID)
-	if err != nil {
-		return domain.MeasurementReading{}, err
-	}
-	if measurement.InspectorID != principal.User.ID && principal.User.Role != domain.RoleAdmin {
-		return domain.MeasurementReading{}, domain.ErrForbidden
-	}
 	measuredAt := s.clock.Now()
 	if input.MeasuredAt != "" {
 		parsed, parseErr := time.Parse(time.RFC3339, input.MeasuredAt)
@@ -81,10 +74,20 @@ func (s *Service) AddReading(ctx context.Context, principal Principal, input Add
 	if err != nil {
 		return domain.MeasurementReading{}, err
 	}
-	if err := s.uow.Store().AddReading(ctx, reading); err != nil {
-		return domain.MeasurementReading{}, err
-	}
-	return reading, nil
+	err = s.uow.WithinTx(ctx, func(store repository.Store) error {
+		measurement, err := store.MeasurementByID(ctx, input.MeasurementID)
+		if err != nil {
+			return err
+		}
+		if measurement.InspectorID != principal.User.ID && principal.User.Role != domain.RoleAdmin {
+			return domain.ErrForbidden
+		}
+		if measurement.Status != domain.MeasurementDraft {
+			return domain.TransitionError{Entity: "measurement", From: string(measurement.Status), To: "reading_added"}
+		}
+		return store.AddReading(ctx, reading)
+	})
+	return reading, err
 }
 
 func (s *Service) PublishMeasurement(ctx context.Context, principal Principal, measurementID domain.ID) (domain.Measurement, error) {

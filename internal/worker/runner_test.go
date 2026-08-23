@@ -361,6 +361,9 @@ func TestDispatcherClassifiesMalformedAndUnknownJobsAsPermanent(t *testing.T) {
 	tests := []domain.OutboxJob{
 		{ID: "job_empty", Topic: "case.submitted"},
 		{ID: "job_malformed", Topic: "measurement.published", Payload: []byte(`{"broken"`)},
+		{ID: "job_missing_ids", Topic: "case.submitted", Payload: []byte(`{}`)},
+		{ID: "job_negative_lux", Topic: "measurement.published", Payload: []byte(`{"case_id":"case_001","measurement_id":"measurement_001","summary_lux":-1}`)},
+		{ID: "job_bad_result", Topic: "verification.completed", Payload: []byte(`{"case_id":"case_001","verification_id":"verification_001","result":"unknown"}`)},
 		{ID: "job_unknown", Topic: "unknown.topic", Payload: []byte(`{}`)},
 	}
 	for _, job := range tests {

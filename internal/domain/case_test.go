@@ -105,8 +105,8 @@ func TestLightCaseFullStateMachine(t *testing.T) {
 	if err := item.Transition(CaseReopened, item.ReopenUntil.Add(-time.Second)); err != nil {
 		t.Fatalf("Transition(reopened) error = %v", err)
 	}
-	if item.ResolvedAt != nil {
-		t.Fatalf("ResolvedAt survived reopen: %v", item.ResolvedAt)
+	if item.ResolvedAt != nil || item.ReopenUntil != nil {
+		t.Fatalf("resolution window survived reopen: resolved=%v reopen_until=%v", item.ResolvedAt, item.ReopenUntil)
 	}
 }
 
@@ -226,13 +226,16 @@ func TestPageRequestNormalizeAndOffset(t *testing.T) {
 
 func TestCaseFilterCloneOwnsSlicesAndPointers(t *testing.T) {
 	facility, zone, owner := ID("facility_001"), ID("zone_001"), ID("owner_001")
-	filter := CaseFilter{Statuses: []CaseStatus{CaseSubmitted, CaseTriaged}, FacilityID: &facility, ZoneID: &zone, OwnerID: &owner}
+	createdFrom, createdTo := fixedTime(), fixedTime().Add(time.Hour)
+	filter := CaseFilter{Statuses: []CaseStatus{CaseSubmitted, CaseTriaged}, FacilityID: &facility, ZoneID: &zone, OwnerID: &owner, CreatedFrom: &createdFrom, CreatedTo: &createdTo}
 	clone := filter.Clone()
 	clone.Statuses[0] = CaseResolved
 	*clone.FacilityID = "facility_002"
 	*clone.ZoneID = "zone_002"
 	*clone.OwnerID = "owner_002"
-	if filter.Statuses[0] != CaseSubmitted || *filter.FacilityID != facility || *filter.ZoneID != zone || *filter.OwnerID != owner {
+	*clone.CreatedFrom = clone.CreatedFrom.Add(time.Hour)
+	*clone.CreatedTo = clone.CreatedTo.Add(time.Hour)
+	if filter.Statuses[0] != CaseSubmitted || *filter.FacilityID != facility || *filter.ZoneID != zone || *filter.OwnerID != owner || !filter.CreatedFrom.Equal(createdFrom) || !filter.CreatedTo.Equal(createdTo) {
 		t.Fatalf("Clone() aliases source: source=%#v clone=%#v", filter, clone)
 	}
 }

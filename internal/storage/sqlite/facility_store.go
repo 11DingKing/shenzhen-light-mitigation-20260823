@@ -40,6 +40,23 @@ func (s *store) FacilityByID(ctx context.Context, id domain.ID) (domain.Facility
 	return facility, mapError("get facility", err)
 }
 
+func (s *store) UpdateFacility(ctx context.Context, facility domain.Facility, expectedVersion int64) error {
+	result, err := s.queryer.ExecContext(ctx, `
+		UPDATE facilities SET status=?,latitude=?,longitude=?,cutoff_minute=?,version=?,updated_at=?
+		WHERE id=? AND version=?`, facility.Status, facility.Latitude, facility.Longitude, facility.CutoffMinute, facility.Version, formatTime(facility.UpdatedAt), facility.ID, expectedVersion)
+	if err != nil {
+		return mapError("update facility", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update facility rows: %w", err)
+	}
+	if rows != 1 {
+		return domain.VersionConflictError{Entity: "facility", Expected: expectedVersion, Actual: facility.Version}
+	}
+	return nil
+}
+
 func (s *store) CreateZone(ctx context.Context, zone domain.ResidentialZone) error {
 	_, err := s.queryer.ExecContext(ctx, `
 		INSERT INTO residential_zones(id,name,address,contact_user_id,window_count,sensitivity_lux,created_at,updated_at)

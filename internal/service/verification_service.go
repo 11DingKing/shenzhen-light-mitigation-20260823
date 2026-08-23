@@ -203,6 +203,12 @@ func (s *Service) ReopenCase(ctx context.Context, principal Principal, input Reo
 		return nil
 	})
 	if err != nil {
+		if record, replayErr := s.uow.Store().IdempotencyRecord(ctx, scope, input.IdempotencyKey); replayErr == nil {
+			if record.RequestHash != requestHash {
+				return domain.LightCase{}, domain.ConflictError{Resource: "idempotency_key", Reason: "was used for another request"}
+			}
+			return s.uow.Store().CaseByID(ctx, record.ResourceID)
+		}
 		return domain.LightCase{}, fmt.Errorf("reopen case: %w", err)
 	}
 	return reopened, nil

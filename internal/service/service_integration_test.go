@@ -115,6 +115,24 @@ func (f *serviceFixture) submitAndAssign(t *testing.T) domain.LightCase {
 	return assigned
 }
 
+func (f *serviceFixture) publishMeasurement(t *testing.T, item domain.LightCase) domain.Measurement {
+	t.Helper()
+	measurement, err := f.service.StartMeasurement(context.Background(), f.inspector, item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, lux := range []float64{24, 28, 32} {
+		if _, err := f.service.AddReading(context.Background(), f.inspector, service.AddReadingInput{MeasurementID: measurement.ID, Position: fmt.Sprintf("window-%d", index+1), Lux: lux, Sequence: index + 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published, err := f.service.PublishMeasurement(context.Background(), f.inspector, measurement.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return published
+}
+
 func TestCompleteComplaintMitigationWorkflow(t *testing.T) {
 	f := newServiceFixture(t)
 	submitted, err := f.service.SubmitCase(context.Background(), f.liaison, service.SubmitCaseInput{
@@ -331,5 +349,103 @@ func TestLogoutRevokesOnlyCurrentSession(t *testing.T) {
 	}
 	if _, err := f.service.Authenticate(context.Background(), second.Token); err != nil {
 		t.Fatalf("other session was revoked: %v", err)
+	}
+}
+
+func TestPublishedMeasurementRejectsLateReadings(t *testing.T) {
+	f := newServiceFixture(t)
+	item := f.submitAndAssign(t)
+	published := f.publishMeasurement(t, item)
+	_, err := f.service.AddReading(context.Background(), f.inspector, service.AddReadingInput{MeasurementID: published.ID, Position: "late-window", Lux: 200, Sequence: 4})
+	if !errors.Is(err, domain.ErrInvalidTransition) {
+		t.Fatalf("late AddReading() error = %v", err)
+	}
+	readings, err := f.database.Store().ListReadings(context.Background(), published.ID)
+	if err != nil || len(readings) != 3 {
+		t.Fatalf("late reading persisted: %#v, %v", readings, err)
+	}
+}
+
+func TestOperatorCannotProposeOrClaimWorkForAnotherFacility(t *testing.T) {
+	f := newServiceFixture(t)
+	other := f.registerAndLogin(t, "other-operator@example.com", "Other Facility Operator", domain.RoleOperator)
+	item := f.submitAndAssign(t)
+	published := f.publishMeasurement(t, item)
+	input := service.ProposePlanInput{
+		CaseID: item.ID, MeasurementID: published.ID, Description: "Install shielding on the residential-facing lighting tower.", CutoffMinute: 1350, ExpectedMaxLux: 8,
+		Actions: []service.ProposedAction{{FixtureID: f.fixtures[0].ID, Type: domain.ActionInstallShield, TargetValue: "installed"}},
+	}
+	if _, err := f.service.ProposePlan(context.Background(), other, input); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("other operator ProposePlan() error = %v", err)
+	}
+	if _, err := f.database.Store().PlanForCase(context.Background(), item.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unauthorized plan persisted: %v", err)
+	}
+	result, err := f.service.ProposePlan(context.Background(), f.operator, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.ClaimFixtureAction(context.Background(), f.operator, result.Actions[0].ID); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("claim before approval error = %v", err)
+	}
+	if _, err := f.service.AcceptPlan(context.Background(), f.operator, result.Plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.ApprovePlan(context.Background(), f.officer, result.Plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.ClaimFixtureAction(context.Background(), other, result.Actions[0].ID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("other operator ClaimFixtureAction() error = %v", err)
+	}
+	action, err := f.database.Store().ActionByID(context.Background(), result.Actions[0].ID)
+	if err != nil || action.Status != domain.ActionPending || action.WorkerID != nil {
+		t.Fatalf("unauthorized claim changed action: %#v, %v", action, err)
+	}
+}
+
+func TestScheduleCutoffActionUpdatesFacilityAtomically(t *testing.T) {
+	f := newServiceFixture(t)
+	item := f.submitAndAssign(t)
+	published := f.publishMeasurement(t, item)
+	result, err := f.service.ProposePlan(context.Background(), f.operator, service.ProposePlanInput{
+		CaseID: item.ID, MeasurementID: published.ID, Description: "Move the automatic field shutdown earlier to protect nearby homes.", CutoffMinute: 22 * 60, ExpectedMaxLux: 8,
+		Actions: []service.ProposedAction{{FixtureID: f.fixtures[0].ID, Type: domain.ActionScheduleCutoff, TargetValue: "1320"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.AcceptPlan(context.Background(), f.operator, result.Plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.ApprovePlan(context.Background(), f.officer, result.Plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := f.service.ClaimFixtureAction(context.Background(), f.operator, result.Actions[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.CompleteFixtureAction(context.Background(), f.operator, claimed.ID, claimed.Version); err != nil {
+		t.Fatal(err)
+	}
+	facility, err := f.database.Store().FacilityByID(context.Background(), f.facility.ID)
+	if err != nil || facility.CutoffMinute != 22*60 || facility.Version != f.facility.Version+1 {
+		t.Fatalf("updated facility = %#v, %v", facility, err)
+	}
+	action, err := f.database.Store().ActionByID(context.Background(), claimed.ID)
+	if err != nil || action.Status != domain.ActionCompleted {
+		t.Fatalf("completed schedule action = %#v, %v", action, err)
+	}
+}
+
+func TestScheduleCutoffMustMatchPlan(t *testing.T) {
+	f := newServiceFixture(t)
+	item := f.submitAndAssign(t)
+	published := f.publishMeasurement(t, item)
+	_, err := f.service.ProposePlan(context.Background(), f.operator, service.ProposePlanInput{
+		CaseID: item.ID, MeasurementID: published.ID, Description: "Configure an earlier automatic cutoff for all field lighting.", CutoffMinute: 1320, ExpectedMaxLux: 8,
+		Actions: []service.ProposedAction{{FixtureID: f.fixtures[0].ID, Type: domain.ActionScheduleCutoff, TargetValue: "1350"}},
+	})
+	if !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("mismatched cutoff error = %v", err)
 	}
 }

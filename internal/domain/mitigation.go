@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -39,7 +40,7 @@ func NewMitigationPlan(id, caseID, measurementID, createdBy ID, description stri
 	if cutoffMinute < 0 || cutoffMinute >= 24*60 {
 		return MitigationPlan{}, FieldError{Field: "cutoff_minute", Message: "must be within a day"}
 	}
-	if maxLux <= 0 || maxLux > 1000 {
+	if math.IsNaN(maxLux) || math.IsInf(maxLux, 0) || maxLux <= 0 || maxLux > 1000 {
 		return MitigationPlan{}, FieldError{Field: "expected_max_lux", Message: "must be between 0 and 1000"}
 	}
 	now = now.UTC()

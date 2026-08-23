@@ -48,6 +48,19 @@ func NewFacility(id ID, name string, operatorID ID, address, timezone string, cu
 	return Facility{ID: id, Name: name, OperatorID: operatorID, Address: address, Timezone: timezone, Status: FacilityActive, CutoffMinute: cutoffMinute, Version: 1, CreatedAt: now, UpdatedAt: now}, nil
 }
 
+func (f *Facility) SetCutoff(minute int, expectedVersion int64, now time.Time) error {
+	if minute < 0 || minute >= 24*60 {
+		return FieldError{Field: "cutoff_minute", Message: "must be within a day"}
+	}
+	if f.Version != expectedVersion {
+		return VersionConflictError{Entity: "facility", Expected: expectedVersion, Actual: f.Version}
+	}
+	f.CutoffMinute = minute
+	f.Version++
+	f.UpdatedAt = now.UTC()
+	return nil
+}
+
 type ResidentialZone struct {
 	ID             ID
 	Name           string
@@ -71,7 +84,7 @@ func NewResidentialZone(id ID, name, address string, contact ID, windowCount int
 	if windowCount <= 0 {
 		return ResidentialZone{}, FieldError{Field: "window_count", Message: "must be positive"}
 	}
-	if sensitivityLux <= 0 || sensitivityLux > 1000 {
+	if math.IsNaN(sensitivityLux) || math.IsInf(sensitivityLux, 0) || sensitivityLux <= 0 || sensitivityLux > 1000 {
 		return ResidentialZone{}, FieldError{Field: "sensitivity_lux", Message: "must be between 0 and 1000"}
 	}
 	now = now.UTC()

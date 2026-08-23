@@ -3,6 +3,7 @@ package domain
 import (
 	"math"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -42,8 +43,9 @@ func NewMeasurement(id, caseID, inspectorID ID, now time.Time) Measurement {
 }
 
 func NewReading(id, measurementID ID, position string, lux float64, measuredAt time.Time, sequence int) (MeasurementReading, error) {
-	if position == "" {
-		return MeasurementReading{}, FieldError{Field: "position", Message: "is required"}
+	position = strings.TrimSpace(position)
+	if len(position) < 2 || len(position) > 160 {
+		return MeasurementReading{}, FieldError{Field: "position", Message: "must contain 2 to 160 characters"}
 	}
 	if math.IsNaN(lux) || math.IsInf(lux, 0) || lux < 0 || lux > 200000 {
 		return MeasurementReading{}, FieldError{Field: "lux", Message: "is outside the supported range"}

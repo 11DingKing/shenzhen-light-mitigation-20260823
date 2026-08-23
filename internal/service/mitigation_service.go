@@ -58,6 +58,9 @@ func (s *Service) ProposePlan(ctx context.Context, principal Principal, input Pr
 		if err := validateAction(proposed); err != nil {
 			return PlanResult{}, fmt.Errorf("actions[%d]: %w", index, err)
 		}
+		if proposed.Type == domain.ActionScheduleCutoff && strings.TrimSpace(proposed.TargetValue) != strconv.Itoa(input.CutoffMinute) {
+			return PlanResult{}, domain.FieldError{Field: "actions", Message: "scheduled cutoff must match the mitigation plan cutoff"}
+		}
 		id, err := domain.NewID("action")
 		if err != nil {
 			return PlanResult{}, err
@@ -71,6 +74,13 @@ func (s *Service) ProposePlan(ctx context.Context, principal Principal, input Pr
 		}
 		if item.Status != domain.CaseMitigationPlanned {
 			return domain.TransitionError{Entity: "light_case", From: string(item.Status), To: "plan_proposed"}
+		}
+		facility, err := store.FacilityByID(ctx, item.FacilityID)
+		if err != nil {
+			return err
+		}
+		if principal.User.Role == domain.RoleOperator && facility.OperatorID != principal.User.ID {
+			return domain.ErrForbidden
 		}
 		measurement, err := store.MeasurementByID(ctx, input.MeasurementID)
 		if err != nil {
@@ -212,7 +222,34 @@ func (s *Service) ClaimFixtureAction(ctx context.Context, principal Principal, a
 		return domain.FixtureAction{}, err
 	}
 	now := s.clock.Now()
-	return s.uow.Store().ClaimAction(ctx, actionID, principal.User.ID, now, now.Add(10*time.Minute))
+	var claimed domain.FixtureAction
+	err := s.uow.WithinTx(ctx, func(store repository.Store) error {
+		action, err := store.ActionByID(ctx, actionID)
+		if err != nil {
+			return err
+		}
+		plan, err := store.PlanByID(ctx, action.PlanID)
+		if err != nil {
+			return err
+		}
+		if plan.Status != domain.PlanApproved && plan.Status != domain.PlanExecuting {
+			return domain.ConflictError{Resource: "mitigation_plan", Reason: "must be approved before fixture work is claimed"}
+		}
+		item, err := store.CaseByID(ctx, plan.CaseID)
+		if err != nil {
+			return err
+		}
+		facility, err := store.FacilityByID(ctx, item.FacilityID)
+		if err != nil {
+			return err
+		}
+		if principal.User.Role == domain.RoleOperator && facility.OperatorID != principal.User.ID {
+			return domain.ErrForbidden
+		}
+		claimed, err = store.ClaimAction(ctx, actionID, principal.User.ID, now, now.Add(10*time.Minute))
+		return err
+	})
+	return claimed, err
 }
 
 func (s *Service) CompleteFixtureAction(ctx context.Context, principal Principal, actionID domain.ID, version int64) error {
@@ -231,6 +268,24 @@ func (s *Service) CompleteFixtureAction(ctx context.Context, principal Principal
 		if action.Version != version {
 			return domain.VersionConflictError{Entity: "fixture_action", Expected: version, Actual: action.Version}
 		}
+		plan, err := store.PlanByID(ctx, action.PlanID)
+		if err != nil {
+			return err
+		}
+		if plan.Status != domain.PlanApproved && plan.Status != domain.PlanExecuting {
+			return domain.ConflictError{Resource: "mitigation_plan", Reason: "is not executable"}
+		}
+		item, err := store.CaseByID(ctx, plan.CaseID)
+		if err != nil {
+			return err
+		}
+		facility, err := store.FacilityByID(ctx, item.FacilityID)
+		if err != nil {
+			return err
+		}
+		if principal.User.Role == domain.RoleOperator && facility.OperatorID != principal.User.ID {
+			return domain.ErrForbidden
+		}
 		fixture, err := store.FixtureByID(ctx, action.FixtureID)
 		if err != nil {
 			return err
@@ -248,8 +303,17 @@ func (s *Service) CompleteFixtureAction(ctx context.Context, principal Principal
 		case domain.ActionDisableRow:
 			fixture.Enabled = false
 		case domain.ActionScheduleCutoff:
-			// The plan-level cutoff is applied by the facility scheduler; the fixture
-			// update records that this lamp was reconciled with the approved schedule.
+			minute, parseErr := strconv.Atoi(action.TargetValue)
+			if parseErr != nil || minute != plan.CutoffMinute {
+				return domain.ConflictError{Resource: "fixture_action", Reason: "cutoff no longer matches its approved plan"}
+			}
+			facilityVersion := facility.Version
+			if err := facility.SetCutoff(minute, facilityVersion, now); err != nil {
+				return err
+			}
+			if err := store.UpdateFacility(ctx, facility, facilityVersion); err != nil {
+				return err
+			}
 		default:
 			return domain.FieldError{Field: "action_type", Message: "is unsupported"}
 		}
@@ -259,10 +323,6 @@ func (s *Service) CompleteFixtureAction(ctx context.Context, principal Principal
 			return err
 		}
 		if err := store.CompleteAction(ctx, action.ID, principal.User.ID, version, now); err != nil {
-			return err
-		}
-		plan, err := store.PlanByID(ctx, action.PlanID)
-		if err != nil {
 			return err
 		}
 		if plan.Status == domain.PlanApproved {

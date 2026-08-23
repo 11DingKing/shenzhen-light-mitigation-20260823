@@ -77,6 +77,7 @@ func (c *LightCase) Transition(next CaseStatus, now time.Time) error {
 	}
 	if next == CaseReopened {
 		c.ResolvedAt = nil
+		c.ReopenUntil = nil
 	}
 	return nil
 }
