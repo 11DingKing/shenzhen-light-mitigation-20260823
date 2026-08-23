@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -233,6 +234,24 @@ func TestRunnerDeadLettersAtMaximumAttempt(t *testing.T) {
 	stored := store.snapshot(job.ID)
 	if stored.Attempt != 3 || stored.Status != domain.JobDead || len(store.retried) != 0 {
 		t.Fatalf("maximum-attempt job = %#v", stored)
+	}
+}
+
+func TestRunnerRecoversHandlerPanicAndRetriesJob(t *testing.T) {
+	job := pendingJob("job_panic")
+	store := newFakeJobStore(job)
+	runner, err := New(store, handlerFunc(func(context.Context, domain.OutboxJob) error {
+		panic("unexpected handler state")
+	}), clock.NewManual(workerNow), discardLogger(), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.runBatch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stored := store.snapshot(job.ID)
+	if stored.Status != domain.JobPending || !strings.Contains(stored.LastError, "unexpected handler state") || len(store.retried) != 1 {
+		t.Fatalf("panic recovery job = %#v", stored)
 	}
 }
 

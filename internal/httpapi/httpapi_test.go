@@ -304,7 +304,8 @@ func TestWriteErrorStatusMapping(t *testing.T) {
 }
 
 func TestPanicRecoveryReturnsJSONAndKeepsServerUsable(t *testing.T) {
-	api := New(nil, fakeHealth{version: 1}, testLogger(io.Discard))
+	var logs bytes.Buffer
+	api := New(nil, fakeHealth{version: 1}, testLogger(&logs))
 	api.mux.HandleFunc("GET /panic-test", func(http.ResponseWriter, *http.Request) { panic("test panic") })
 	panicResponse := performRequest(api, http.MethodGet, "/panic-test", "", "")
 	if panicResponse.Code != http.StatusInternalServerError || panicResponse.Header().Get("Content-Type") != "application/json; charset=utf-8" {
@@ -313,5 +314,8 @@ func TestPanicRecoveryReturnsJSONAndKeepsServerUsable(t *testing.T) {
 	healthy := performRequest(api, http.MethodGet, "/livez", "", "")
 	if healthy.Code != http.StatusOK {
 		t.Fatalf("server did not recover: %d %s", healthy.Code, healthy.Body.String())
+	}
+	if !strings.Contains(logs.String(), `"status":500`) || !strings.Contains(logs.String(), `"msg":"request panic"`) {
+		t.Fatalf("panic request was not fully logged: %s", logs.String())
 	}
 }

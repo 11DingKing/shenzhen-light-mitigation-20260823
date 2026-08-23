@@ -125,7 +125,7 @@ func (r *Runner) process(parent context.Context, job domain.OutboxJob) {
 	ctx, cancel := context.WithTimeout(parent, r.config.JobTimeout)
 	defer cancel()
 	started := r.clock.Now()
-	err := r.handler.Handle(ctx, job.Clone())
+	err := safelyHandle(r.handler, ctx, job.Clone())
 	now := r.clock.Now()
 	if err == nil {
 		if finishErr := r.store.CompleteJob(parent, job.ID, r.workerID, now); finishErr != nil {
@@ -148,4 +148,13 @@ func (r *Runner) process(parent context.Context, job domain.OutboxJob) {
 		return
 	}
 	r.logger.WarnContext(parent, "outbox job scheduled for retry", "job_id", job.ID, "topic", job.Topic, "attempt", job.Attempt, "available_at", availableAt, "error", err)
+}
+
+func safelyHandle(handler Handler, ctx context.Context, job domain.OutboxJob) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("outbox handler panic: %v", recovered)
+		}
+	}()
+	return handler.Handle(ctx, job)
 }
