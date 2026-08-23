@@ -64,6 +64,8 @@ func (r *Runtime) Run(ctx context.Context) error {
 	background, cancel := context.WithCancel(ctx)
 	defer cancel()
 	errorsChannel := make(chan error, 3)
+	workerDone := make(chan struct{})
+	cleanupDone := make(chan struct{})
 	go func() {
 		r.logger.Info("http server starting", "address", r.server.Addr)
 		if err := r.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -71,11 +73,15 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 	}()
 	go func() {
+		defer close(workerDone)
 		if err := r.worker.Run(background); err != nil && !errors.Is(err, context.Canceled) {
 			errorsChannel <- fmt.Errorf("run outbox worker: %w", err)
 		}
 	}()
-	go r.cleanupSessions(background)
+	go func() {
+		defer close(cleanupDone)
+		r.cleanupSessions(background)
+	}()
 
 	var runErr error
 	select {
@@ -93,10 +99,24 @@ func (r *Runtime) Run(ctx context.Context) error {
 			runErr = fmt.Errorf("shutdown HTTP server: %w", err)
 		}
 	}
+	if err := waitForComponents(shutdownCtx, map[string]<-chan struct{}{"outbox worker": workerDone, "session cleanup": cleanupDone}); err != nil && runErr == nil {
+		runErr = err
+	}
 	if err := r.Close(); err != nil && runErr == nil {
 		runErr = err
 	}
 	return runErr
+}
+
+func waitForComponents(ctx context.Context, components map[string]<-chan struct{}) error {
+	for name, done := range components {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return fmt.Errorf("wait for %s shutdown: %w", name, ctx.Err())
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) cleanupSessions(ctx context.Context) {
