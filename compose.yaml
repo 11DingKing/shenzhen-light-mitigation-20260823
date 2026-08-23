@@ -1,0 +1,17 @@
+services:
+  api:
+    build: .
+    environment:
+      LIGHT_BOOTSTRAP_ADMIN_EMAIL: admin@example.com
+      LIGHT_BOOTSTRAP_ADMIN_PASSWORD: change-this-development-password
+      LIGHT_LOG_LEVEL: info
+      LIGHT_WORKER_COUNT: "4"
+    ports:
+      - "8080:8080"
+    volumes:
+      - light-data:/data
+    init: true
+    restart: unless-stopped
+
+volumes:
+  light-data:
